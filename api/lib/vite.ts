@@ -5,6 +5,7 @@ import fs from "fs";
 import path from "path";
 import { buildPageHtml } from "./pageMeta";
 import { buildRobots, buildSitemap } from "./seoFiles";
+import { mediaCache } from "./mediaCache";
 
 type App = Hono<{ Bindings: HttpBindings }>;
 
@@ -84,6 +85,7 @@ export function serveStaticFiles(app: App) {
     return c.html(page.html, page.status);
   });
 
+  app.use("*", mediaCache(distPath));
   app.use("*", serveStatic({ root: "./dist/public" }));
 
   // Ce qui reste : un fichier absent (image, script…) — une vraie 404, jamais

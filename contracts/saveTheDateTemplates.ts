@@ -232,6 +232,15 @@ export interface SaveTheDateTemplate {
    * affichée avant la lecture. Absent = les 5 premières secondes et le poster du montage.
    */
   cardPreview?: { fromSec: number; posterSrc: string }
+  /**
+   * Extrait de 5 s joué en boucle sur la carte du catalogue (540 px de large, sans son, ~0,3-1 Mo),
+   * découpé dans `desktopSrc` à partir de `cardPreview.fromSec` (0 sinon). Avant le 14/11/2026, la
+   * carte chargeait le montage complet (jusqu'à 46 Mo) pour n'en montrer que 5 s — 7 cartes à la fois.
+   * Si le montage change, régénérer l'extrait :
+   *   node_modules/ffmpeg-static/ffmpeg -ss <fromSec> -i public/<slug>.mp4 -t 5 -an -vf "scale=540:-2,fps=30"
+   *     -c:v libx264 -preset slow -crf 26 -pix_fmt yuv420p -movflags +faststart public/<slug>-card.mp4
+   */
+  cardVideoSrc: string
 }
 
 /**
@@ -462,6 +471,7 @@ export const SAVE_THE_DATE_TEMPLATES: SaveTheDateTemplate[] = [
     // recalage nécessaire.
     frames: { baseUrl: '/red-door-frames/', count: 294, fps: 12 },
     desktopSrc: '/red-door.mp4',
+    cardVideoSrc: '/red-door-card.mp4',
     posterSrc: '/red-door-frames/00001.jpg',
     chapters: [
       {
@@ -496,6 +506,7 @@ export const SAVE_THE_DATE_TEMPLATES: SaveTheDateTemplate[] = [
     theme: PARCHEMIN_BLANC_THEME,
     frames: { baseUrl: '/parchemin-blanc-frames/', count: 376, fps: 12 },
     desktopSrc: '/parchemin-blanc.mp4',
+    cardVideoSrc: '/parchemin-blanc-card.mp4',
     posterSrc: '/parchemin-blanc-frames/00001.jpg',
     chapters: [
       {
@@ -535,6 +546,7 @@ export const SAVE_THE_DATE_TEMPLATES: SaveTheDateTemplate[] = [
     // Remplacé le 26/10/2026 par le montage « parchemin rose def » (39,8 s, même déroulé).
     frames: { baseUrl: '/parchemin-rose-frames/', count: 477, fps: 12 },
     desktopSrc: '/parchemin-rose.mp4',
+    cardVideoSrc: '/parchemin-rose-card.mp4',
     posterSrc: '/parchemin-rose-frames/00001.jpg',
     chapters: [
       {
@@ -575,6 +587,7 @@ export const SAVE_THE_DATE_TEMPLATES: SaveTheDateTemplate[] = [
     // derniers (cf. LISEZMOI du montage pour le détail seconde par seconde).
     frames: { baseUrl: '/allee-des-roses-frames/', count: 528, fps: 12 },
     desktopSrc: '/allee-des-roses.mp4',
+    cardVideoSrc: '/allee-des-roses-card.mp4',
     posterSrc: '/allee-des-roses-frames/00001.jpg',
     // Couloir aux voilages → le pétale arrive, plongée, recul jusqu'aux alliances.
     cardPreview: { fromSec: 19.6, posterSrc: '/allee-des-roses-frames/00236.jpg' },
@@ -612,6 +625,7 @@ export const SAVE_THE_DATE_TEMPLATES: SaveTheDateTemplate[] = [
     // Montage ajouté le 25/10/2026 (29 s, sans texte ni son). Moments dégagés : l'alliance dressée sur le sol crème 0,28–0,40 · le coussin des alliances, en haut de l'image, 0,88–1.
     frames: { baseUrl: '/the-ring-frames/', count: 353, fps: 12 },
     desktopSrc: '/the-ring.mp4',
+    cardVideoSrc: '/the-ring-card.mp4',
     posterSrc: '/the-ring-frames/00001.jpg',
     cardPreview: { fromSec: 12.5, posterSrc: '/the-ring-frames/00151.jpg' },
     chapters: [
@@ -648,6 +662,7 @@ export const SAVE_THE_DATE_TEMPLATES: SaveTheDateTemplate[] = [
     // Montage ajouté le 25/10/2026 (22,5 s utiles, coupé avant le fondu au noir de fin ; sans texte ni son). Moments dégagés : les voilages 0,04–0,16 · le sol de la nef, en bas de l'image, 0,88–1.
     frames: { baseUrl: '/reception-room-frames/', count: 270, fps: 12 },
     desktopSrc: '/reception-room.mp4',
+    cardVideoSrc: '/reception-room-card.mp4',
     posterSrc: '/reception-room-frames/00001.jpg',
     cardPreview: { fromSec: 5.5, posterSrc: '/reception-room-frames/00070.jpg' },
     chapters: [
@@ -684,6 +699,7 @@ export const SAVE_THE_DATE_TEMPLATES: SaveTheDateTemplate[] = [
     // Montage ajouté le 25/10/2026 (27,5 s utiles, coupé avant le fondu au noir de fin ; sans texte ni son). Moments dégagés : les portes sombres 0,03–0,12 · le costume du marié, en bas de l'image, 0,90–1.
     frames: { baseUrl: '/black-and-white-frames/', count: 330, fps: 12 },
     desktopSrc: '/black-and-white.mp4',
+    cardVideoSrc: '/black-and-white-card.mp4',
     posterSrc: '/black-and-white-frames/00001.jpg',
     cardPreview: { fromSec: 10.5, posterSrc: '/black-and-white-frames/00139.jpg' },
     chapters: [

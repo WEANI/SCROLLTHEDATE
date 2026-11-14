@@ -47,7 +47,7 @@ export const ACCENT_DEEP = '#B9776C'
  * Ratio portrait 520x936 conservé — obligatoire pour PhotoSplitCinematique.
  */
 export const OPENING_PHOTO = {
-  src: '/edwige-wilfried-photo-1.png',
+  src: '/edwige-wilfried-photo-1.jpg',
   alt: 'Un couple, front contre front',
 }
 
@@ -68,9 +68,9 @@ export const HERO_VIDEO = {
 }
 
 export const GALLERY_PHOTOS = [
-  '/edwige-wilfried-gallery-1.png',
-  '/edwige-wilfried-gallery-2.png',
-  '/edwige-wilfried-gallery-3.png',
+  '/edwige-wilfried-gallery-1.jpg',
+  '/edwige-wilfried-gallery-2.jpg',
+  '/edwige-wilfried-gallery-3.jpg',
 ]
 
 export const RSVP_CTA_LABEL = 'Répondre à l’invitation'

@@ -150,6 +150,8 @@ export function demoTemplate(def: DemoHeroDef, videoId?: string): SaveTheDateTem
     theme: def.theme,
     frames: v.frames,
     desktopSrc: v.desktopSrc,
+    // Jamais affiché en carte de catalogue (démo hors catalogue).
+    cardVideoSrc: v.desktopSrc,
     posterSrc: v.posterSrc,
     chapters: [
       { id: 0, kind: 'text', from: def.seed.ch1[0] / d, to: def.seed.ch1[1] / d, segments: [{ text: def.seed.ch1Text }], titleSize: 'lg' },

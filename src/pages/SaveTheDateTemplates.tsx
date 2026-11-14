@@ -1,5 +1,4 @@
-import { useRef, useState } from 'react'
-import type { SyntheticEvent } from 'react'
+import { useState } from 'react'
 import { Link } from 'react-router'
 import { Play } from 'lucide-react'
 import { trpc } from '@/providers/trpc'
@@ -8,14 +7,6 @@ import { useSeoPrices } from '@/components/commerce/pricing'
 import { fillPrices } from '@contracts/prices'
 import { useLanguage } from '@/i18n/LanguageContext'
 import { parseTemplateOverrides, resolveSaveTheDateTemplates } from '@contracts/saveTheDateTemplates'
-
-/**
- * Durée de l'aperçu en boucle sur la carte — volontairement court (cf.
- * échange du 12/09/2026) : donne juste un avant-goût plutôt que la vidéo
- * complète (40-60 s, se rebouclerait de toute façon), et incite à cliquer
- * "Voir le modèle" pour découvrir la suite en plein écran.
- */
-const CARD_PREVIEW_SECONDS = 5
 
 /**
  * Bibliothèque de modèles Save the Date « sur un modèle » (99 €, cf.
@@ -58,7 +49,7 @@ export default function SaveTheDateTemplates() {
 
       <div className="mt-16 grid grid-cols-1 gap-8 sm:grid-cols-2 lg:grid-cols-3">
         {templates.map((tpl) => (
-          <TemplateCard key={tpl.slug} slug={tpl.slug} name={tpl.name} tagline={tpl.tagline} accent={tpl.theme.accent} posterSrc={tpl.cardPreview?.posterSrc ?? tpl.posterSrc} videoSrc={tpl.desktopSrc} previewFromSec={tpl.cardPreview?.fromSec ?? 0} />
+          <TemplateCard key={tpl.slug} slug={tpl.slug} name={tpl.name} tagline={tpl.tagline} accent={tpl.theme.accent} posterSrc={tpl.cardPreview?.posterSrc ?? tpl.posterSrc} videoSrc={tpl.cardVideoSrc} />
         ))}
 
         {/* Case vide — annonce explicitement que la bibliothèque grandit, plutôt que de laisser une grille qui semble juste incomplète. */}
@@ -78,32 +69,17 @@ function TemplateCard({
   accent,
   posterSrc,
   videoSrc,
-  previewFromSec,
 }: {
   slug: string
   name: string
   tagline: string
   accent: string
   posterSrc: string
+  /** Extrait de 5 s déjà découpé (cf. SaveTheDateTemplate.cardVideoSrc) — lu en boucle tel quel. */
   videoSrc: string
-  /** Début de l'extrait en boucle (cf. SaveTheDateTemplate.cardPreview) — 0 = début du montage. */
-  previewFromSec: number
 }) {
   const { t } = useLanguage()
   const [failed, setFailed] = useState(false)
-  const videoRef = useRef<HTMLVideoElement>(null)
-
-  // Reboucle sur les CARD_PREVIEW_SECONDS premières secondes seulement —
-  // cf. doc de la constante plus haut. `timeupdate` plutôt que `loop`
-  // natif (qui rejouerait la vidéo entière) : on ne veut jamais montrer la
-  // fin du montage ici, seulement un avant-goût.
-  function handleTimeUpdate(e: SyntheticEvent<HTMLVideoElement>) {
-    const t = e.currentTarget.currentTime
-    if (t >= previewFromSec + CARD_PREVIEW_SECONDS || t < previewFromSec - 0.5) {
-      e.currentTarget.currentTime = previewFromSec
-      void e.currentTarget.play()
-    }
-  }
 
   return (
     <Link
@@ -115,17 +91,13 @@ function TemplateCard({
       <div className="relative aspect-[9/16] w-full overflow-hidden bg-anthracite-950">
         {!failed ? (
           <video
-            ref={videoRef}
             className="h-full w-full object-cover"
             src={videoSrc}
             poster={posterSrc}
             autoPlay
+            loop
             muted
             playsInline
-            onTimeUpdate={handleTimeUpdate}
-            onLoadedMetadata={(e) => {
-              if (previewFromSec > 0) e.currentTarget.currentTime = previewFromSec
-            }}
             onError={() => setFailed(true)}
           />
         ) : (
