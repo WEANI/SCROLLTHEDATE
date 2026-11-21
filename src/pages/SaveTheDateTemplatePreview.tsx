@@ -133,7 +133,7 @@ export default function SaveTheDateTemplatePreview() {
       <footer className="bg-anthracite-950 px-6 py-16 text-center">
         <p className="font-display text-[26px] italic text-white sm:text-[32px]">{template.name}</p>
         <p className="mx-auto mt-3 max-w-md text-[14px] leading-[1.6] text-white/55">{template.description}</p>
-        <p className="mx-auto mt-6 max-w-md text-[13px] leading-[1.6] text-white/40">
+        <p className="mx-auto mt-6 max-w-md text-[13px] leading-[1.6] text-white/60">
           {t('saveTheDateTemplatePreview.priceLine')}
         </p>
         <div className="mt-8 flex flex-wrap items-center justify-center gap-4">
@@ -155,7 +155,7 @@ export default function SaveTheDateTemplatePreview() {
         </div>
         <Link
           to="/save-the-date-modeles"
-          className="mt-6 inline-block text-[12px] font-medium text-white/40 transition-colors hover:text-white/70"
+          className="mt-6 inline-block text-[12px] font-medium text-white/60 transition-colors hover:text-white/85"
         >
           {t('saveTheDateTemplatePreview.seeOthers')}
         </Link>

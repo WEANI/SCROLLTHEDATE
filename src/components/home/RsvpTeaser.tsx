@@ -139,7 +139,7 @@ export default function RsvpTeaser() {
             </li>
           ))}
         </ol>
-        <p className="mt-4 text-[11px] tracking-[0.04em] text-white/40">{k('example')}</p>
+        <p className="mt-4 text-[11px] tracking-[0.04em] text-white/60">{k('example')}</p>
       </div>
     </section>
   )

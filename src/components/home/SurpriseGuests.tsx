@@ -165,7 +165,7 @@ export default function SurpriseGuests() {
               <canvas className="block h-full w-full" role="img" aria-label={t('home.surprise.videoAlt')} />
             </div>
           </div>
-          <p data-surprise-hint className="absolute -bottom-9 left-1/2 -translate-x-1/2 whitespace-nowrap text-[11px] uppercase tracking-[0.18em] text-white/35 max-lg:hidden">
+          <p data-surprise-hint className="absolute -bottom-9 left-1/2 -translate-x-1/2 whitespace-nowrap text-[11px] uppercase tracking-[0.18em] text-white/60 max-lg:hidden">
             {t('home.surprise.hint')}
           </p>
         </div>

@@ -404,7 +404,7 @@ export default function Offres() {
               />
               <div role="table" aria-label={t('offres.compare.kicker')} className="relative">
                 <div role="row" className="grid grid-cols-[1.25fr_1fr_1fr_1fr] items-end gap-2 border-b border-anthracite-700 pb-5 sm:grid-cols-[1.8fr_1fr_1fr_1fr]">
-                  <span role="columnheader" className="text-[11px] font-semibold uppercase tracking-[0.18em] text-white/40">
+                  <span role="columnheader" className="text-[11px] font-semibold uppercase tracking-[0.18em] text-white/60">
                     &nbsp;
                   </span>
                   <span role="columnheader" className="text-center text-[10.5px] font-semibold uppercase tracking-[0.1em] text-white/70 sm:text-[12px] sm:tracking-[0.14em]">

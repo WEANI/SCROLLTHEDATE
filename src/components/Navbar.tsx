@@ -55,6 +55,22 @@ export default function Navbar() {
     setOpen(false)
   }
 
+  // Menu mobile ouvert : Échap le ferme, et la page derrière ne défile plus
+  // (sinon on fait défiler la page invisible sous le panneau plein écran).
+  useEffect(() => {
+    if (!open) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false)
+    }
+    const prevOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    window.addEventListener('keydown', onKey)
+    return () => {
+      document.body.style.overflow = prevOverflow
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [open])
+
   const go = (href: string) => {
     if (href.startsWith('#')) {
       if (location.pathname === '/') {
@@ -161,6 +177,8 @@ export default function Navbar() {
           variants={itemVariants}
           type="button"
           aria-label={open ? 'Fermer le menu' : 'Ouvrir le menu'}
+          aria-expanded={open}
+          aria-controls="menu-mobile"
           onClick={() => setOpen((v) => !v)}
           className="flex h-11 w-11 shrink-0 items-center justify-center text-white xl:hidden"
         >
@@ -184,6 +202,7 @@ export default function Navbar() {
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.3 }}
+            id="menu-mobile"
             className="fixed inset-0 top-20 z-40 flex flex-col bg-anthracite-950 px-8 pb-10 pt-6 xl:hidden"
           >
             <motion.ul
