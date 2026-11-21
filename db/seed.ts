@@ -161,7 +161,7 @@ async function seed() {
   // --- Utilisateurs ---------------------------------------------------------
   const admin = await upsertUser({
     name: "Élise Scroll The Date",
-    email: "elise@scrollthedate.fr",
+    email: "contact@scrollthedate.com",
     role: "admin",
   });
   const annaTheo = await upsertUser({

@@ -1397,7 +1397,7 @@ function TabSecurite({ push }: { push: Push }) {
                     setConfirmDelete(0);
                     push(
                       "success",
-                      "Demande enregistrée — contactez support@scrollthedate.fr pour finaliser.",
+                      "Demande enregistrée — contactez contact@scrollthedate.com pour finaliser.",
                     );
                   }}
                 >
