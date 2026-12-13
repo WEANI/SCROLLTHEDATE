@@ -50,13 +50,19 @@ const PRODUCT_LABEL: Record<string, string> = {
  * réseau, etc.) — `order.paymentStatus === "paid"` déjà vrai fait sortir
  * sans rien rejouer (email, audit) une seconde fois.
  *
- * Reprise sur erreur : la commande ne passe "paid" qu'en TOUT DERNIER, une
- * fois les projets livrés et l'email envoyé. Si une étape lève une exception,
- * le webhook répond 500 (cf. app.onError), Stripe rejoue l'événement, et la
- * commande encore "pending" est retraitée — les projets déjà livrés
- * (statut DELIVERED) sont sautés. Avant, "paid" était posé d'abord : une
- * erreur pendant la livraison laissait un client payé sans rien recevoir,
- * et le rejeu de Stripe s'arrêtait net sur "déjà payée".
+ * Reprise sur erreur : la livraison des projets passe AVANT le basculement en
+ * "paid". Si une étape lève une exception, le webhook répond 500 (cf.
+ * app.onError), Stripe rejoue l'événement, et la commande encore "pending"
+ * est retraitée — les projets déjà livrés (statut DELIVERED) sont sautés.
+ *
+ * En revanche, ce qui ne doit se produire QU'UNE FOIS et ne peut pas être
+ * défait — création du compte client et email de confirmation — vient APRÈS
+ * "paid", pas avant. Sinon un rejeu rejouait la création de compte : au
+ * second passage `provisionAccountForGuest` renvoyait null (l'`authUserId`
+ * venait d'être posé), et l'email partait SANS le lien « Activer mon
+ * espace », laissant un client qui a payé devant un compte inaccessible.
+ * Ces deux étapes ne lèvent jamais (cf. sendEmail et guestAccount.ts) : les
+ * placer après "paid" ne risque donc pas de bloquer la réconciliation.
  */
 export async function handleStripeWebhook(c: Context): Promise<Response> {
   if (!isStripeConfigured() || !stripe || !env.stripeWebhookSecret) {
@@ -139,9 +145,10 @@ async function processEvent(event: Stripe.Event): Promise<void> {
 type PayableOrder = NonNullable<Awaited<ReturnType<typeof findOrderByStripeRef>>>;
 
 /**
- * Tout ce qui suit un paiement confirmé : compte client, livraison des
- * modèles, email de confirmation, puis commande "paid" en dernier. Appelé par
- * le webhook Stripe, et par la commande test de l'admin
+ * Tout ce qui suit un paiement confirmé, dans cet ordre : livraison des
+ * modèles (rejouable), commande "paid", puis compte client et email de
+ * confirmation (une seule fois — cf. « Reprise sur erreur » en tête de
+ * fichier). Appelé par le webhook Stripe, et par la commande test de l'admin
  * (orders.createTestOrder) qui suit ainsi exactement le même parcours, sans
  * passer par Stripe.
  */
@@ -152,12 +159,6 @@ export async function fulfillPaidOrder(
   if (order.paymentStatus === "paid") return; // déjà traitée — idempotence
 
   const user = await findUserById(order.userId);
-  // Checkout invité : le compte n'est créé qu'ici, une fois le paiement
-  // réellement encaissé. `setPasswordUrl` est null pour un client déjà
-  // connecté au moment de la commande. Résolu UNE fois pour toute la
-  // commande (pas par projet), pour ne jamais régénérer plusieurs liens
-  // "choisir mon mot de passe" pour la même personne.
-  const setPasswordUrl = user?.email ? await provisionAccountForGuest(user) : null;
 
   const emailItems: { label: string; amountCents: number; publicUrl?: string }[] = [];
 
@@ -167,11 +168,6 @@ export async function fulfillPaidOrder(
       amountCents: project.amountCents,
       stripePaymentIntentId: paymentRef,
     });
-    await notifyUser(order.userId, "order.confirmed", {
-      orderId: order.id,
-      projectId: project.id,
-    });
-
     // Commande "sur un modèle" (cf. contracts/saveTheDateTemplates.ts) :
     // livraison instantanée ICI, au paiement confirmé — jamais avant
     // (cf. échange du 12/09/2026, pour ne jamais exposer une page
@@ -229,10 +225,32 @@ export async function fulfillPaidOrder(
     });
   }
 
+  // UNE seule notification pour toute la commande — comme l'email. Elle
+  // était émise DANS la boucle : un panier à 2 produits produisait 2
+  // notifications « Commande confirmée » identiques. `projectId` n'était lu
+  // nulle part côté client (cf. notificationLabel/notificationHref dans
+  // src/components/espace/utils.ts, qui mènent à /espace/commandes).
+  await notifyUser(order.userId, "order.confirmed", {
+    orderId: order.id,
+    projectIds: order.projects.map((p) => p.id),
+  });
+
+  // Livraison terminée : la commande est réconciliée ici. Tout ce qui suit
+  // ne doit jamais se rejouer — cf. « Reprise sur erreur » en tête de
+  // fichier.
+  await updateOrderPaymentStatus(order.id, "paid");
+
+  // Checkout invité : le compte n'est créé qu'ici, une fois le paiement
+  // encaissé. `setPasswordUrl` est null pour un client déjà connecté au
+  // moment de la commande. Résolu UNE fois pour toute la commande (pas par
+  // projet), pour ne jamais générer plusieurs liens « choisir mon mot de
+  // passe » pour la même personne.
+  const setPasswordUrl = user?.email ? await provisionAccountForGuest(user) : null;
+
   // UN SEUL email pour toute la commande, listant chaque produit acheté
   // (cf. échange du 23/09/2026 — "1 seul mail").
   if (user?.email) {
-    await sendEmail(
+    const sent = await sendEmail(
       orderConfirmationEmail({
         to: user.email,
         coupleNames: names,
@@ -242,8 +260,19 @@ export async function fulfillPaidOrder(
         setPasswordUrl,
       }),
     );
+    // `sendEmail` ne lève jamais : sans cette vérification, un email non
+    // parti (Resend indisponible, EMAIL_FROM mal réglé…) passait totalement
+    // inaperçu. Pour un acheteur invité c'est critique : cet email porte
+    // l'unique lien d'activation de son espace.
+    if (!sent.delivered) {
+      await alertOwner(
+        `order-email:${order.id}`,
+        "Email de confirmation non envoyé",
+        `La commande ${formatOrderNumber(order.id, order.createdAt)} (${user.email}) est payée, mais son email de confirmation n'est pas parti (${sent.reason ?? "raison inconnue"}).` +
+          (setPasswordUrl
+            ? `\n\nIl contenait le lien d'activation de l'espace client : le client ne peut PAS accéder à son compte tant qu'il ne l'a pas reçu. Lien à renvoyer à la main :\n${setPasswordUrl}`
+            : ""),
+      );
+    }
   }
-
-  // En dernier : cf. « Reprise sur erreur » en tête de fichier.
-  await updateOrderPaymentStatus(order.id, "paid");
 }

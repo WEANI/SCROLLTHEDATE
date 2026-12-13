@@ -51,14 +51,16 @@ vi.mock("../queries/questionnaire", () => ({
   upsertQuestionnaire: vi.fn(),
   markQuestionnaireSubmitted: vi.fn(),
 }));
-vi.mock("../queries/helpers", () => ({ logAudit: vi.fn(), notifyUser: vi.fn() }));
+const helpers = vi.hoisted(() => ({ logAudit: vi.fn(), notifyUser: vi.fn() }));
+vi.mock("../queries/helpers", () => helpers);
 
 const email = vi.hoisted(() => ({ sendEmail: vi.fn() }));
 vi.mock("../lib/email", () => email);
 vi.mock("../lib/emailTemplates", () => ({
   orderConfirmationEmail: (x: unknown) => x,
 }));
-vi.mock("../lib/guestAccount", () => ({ provisionAccountForGuest: vi.fn(async () => null) }));
+const guest = vi.hoisted(() => ({ provisionAccountForGuest: vi.fn() }));
+vi.mock("../lib/guestAccount", () => guest);
 const alerts = vi.hoisted(() => ({ alertOwner: vi.fn() }));
 vi.mock("../lib/alerts", () => alerts);
 
@@ -110,17 +112,22 @@ beforeEach(() => {
   orders.updateOrderPaymentStatus.mockImplementation(track("paid"));
   projects.updateProjectStatus.mockImplementation(track("delivered"));
   domain.addVideoVersion.mockImplementation(track("video"));
-  email.sendEmail.mockImplementation(track("email"));
+  // `sendEmail` renvoie TOUJOURS un SendResult — le mock doit l'imiter,
+  // sinon il teste un contrat qui n'existe pas.
+  email.sendEmail.mockImplementation(track("email", async () => ({ delivered: true })));
+  guest.provisionAccountForGuest.mockImplementation(track("compte", async () => null));
 });
 
 describe("webhook Stripe — paiement réussi", () => {
-  it("livre le modèle, envoie l'email, puis marque la commande payée en dernier", async () => {
+  it("livre le modèle, marque payée, puis crée le compte et envoie l'email", async () => {
     orders.findOrderByStripeRef.mockResolvedValue(order());
 
     const res = (await handleStripeWebhook(fakeContext())) as unknown as { status: number };
 
     expect(res.status).toBe(200);
-    expect(calls).toEqual(["video", "delivered", "email", "paid"]);
+    // La livraison précède "paid" (rejouable), le compte et l'email suivent
+    // (une seule fois) — cf. « Reprise sur erreur » dans stripe.ts.
+    expect(calls).toEqual(["video", "delivered", "paid", "compte", "email"]);
     expect(alerts.alertOwner).not.toHaveBeenCalled();
     expect(orders.updateOrderPaymentStatus).toHaveBeenCalledWith(42, "paid");
     const mail = email.sendEmail.mock.calls[0]![0] as { items: { publicUrl?: string }[] };
@@ -148,7 +155,7 @@ describe("webhook Stripe — paiement réussi", () => {
 
     expect(domain.addVideoVersion).not.toHaveBeenCalled();
     expect(projects.updateProjectStatus).not.toHaveBeenCalled();
-    expect(calls).toEqual(["email", "paid"]);
+    expect(calls).toEqual(["paid", "compte", "email"]);
     const mail = email.sendEmail.mock.calls[0]![0] as { items: { publicUrl?: string }[] };
     expect(mail.items[0]!.publicUrl).toContain("/faire-part/anna-theo-abc123");
   });
@@ -161,14 +168,80 @@ describe("webhook Stripe — paiement réussi", () => {
     expect(calls).toEqual([]);
   });
 
-  it("projet sur mesure : aucune livraison automatique, email puis payé", async () => {
+  it("projet sur mesure : aucune livraison automatique, payé puis email", async () => {
     orders.findOrderByStripeRef.mockResolvedValue(
       order({ amountCents: 29900 }, { templateSlug: null, product: "FAIRE_PART", amountCents: 29900 }),
     );
 
     await handleStripeWebhook(fakeContext());
 
-    expect(calls).toEqual(["email", "paid"]);
+    expect(calls).toEqual(["paid", "compte", "email"]);
+  });
+
+  it("alerte le studio si l'email de confirmation n'est pas parti", async () => {
+    // `sendEmail` ne lève jamais : sans vérification de `delivered`, un
+    // client payait sans rien recevoir et personne n'était prévenu.
+    orders.findOrderByStripeRef.mockResolvedValue(order());
+    email.sendEmail.mockImplementation(track("email", async () => ({ delivered: false, reason: "api_error" })));
+
+    const res = (await handleStripeWebhook(fakeContext())) as unknown as { status: number };
+
+    expect(res.status).toBe(200); // Stripe n'a pas à rejouer : l'argent est bien encaissé
+    expect(alerts.alertOwner).toHaveBeenCalledWith(
+      "order-email:42",
+      "Email de confirmation non envoyé",
+      expect.stringContaining("api_error"),
+    );
+  });
+
+  it("alerte avec le lien d'activation quand il s'agit d'un invité", async () => {
+    orders.findOrderByStripeRef.mockResolvedValue(order());
+    guest.provisionAccountForGuest.mockImplementation(track("compte", async () => "https://supabase/recovery?token=abc"));
+    email.sendEmail.mockImplementation(track("email", async () => ({ delivered: false, reason: "network_error" })));
+
+    await handleStripeWebhook(fakeContext());
+
+    // Le lien doit figurer dans l'alerte : sans l'email, c'est le SEUL moyen
+    // pour le studio de débloquer un client qui ne peut pas entrer chez lui.
+    expect(alerts.alertOwner).toHaveBeenCalledWith(
+      "order-email:42",
+      expect.any(String),
+      expect.stringContaining("https://supabase/recovery?token=abc"),
+    );
+  });
+
+  it("panier à 2 produits : une seule notification « commande confirmée »", async () => {
+    const o = order();
+    o.projects = [
+      { ...o.projects[0]!, id: 100 },
+      { ...o.projects[0]!, id: 101, slug: "anna-theo-def456" },
+    ];
+    orders.findOrderByStripeRef.mockResolvedValue(o);
+
+    await handleStripeWebhook(fakeContext());
+
+    // Elle était émise DANS la boucle : 2 produits = 2 notifications
+    // identiques pour le client.
+    expect(helpers.notifyUser).toHaveBeenCalledTimes(1);
+    expect(helpers.notifyUser).toHaveBeenCalledWith(7, "order.confirmed", {
+      orderId: 42,
+      projectIds: [100, 101],
+    });
+  });
+
+  it("une livraison qui échoue ne crée pas le compte client", async () => {
+    // Garde-fou du rejeu. Le compte était créé AVANT la livraison : quand
+    // celle-ci échouait, Stripe rejouait, et au second passage
+    // `provisionAccountForGuest` renvoyait null (authUserId déjà posé) —
+    // l'email repartait alors sans le lien « Activer mon espace », laissant
+    // un client qui a payé devant un compte inaccessible.
+    orders.findOrderByStripeRef.mockResolvedValue(order());
+    domain.addVideoVersion.mockRejectedValue(new Error("base injoignable"));
+
+    await expect(handleStripeWebhook(fakeContext())).rejects.toThrow("base injoignable");
+
+    expect(guest.provisionAccountForGuest).not.toHaveBeenCalled();
+    expect(email.sendEmail).not.toHaveBeenCalled();
   });
 
   it("ignore un paiement sans commande correspondante", async () => {
