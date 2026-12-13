@@ -357,6 +357,11 @@ function OrdersTable({ onOpenProject }: { onOpenProject: (projectId: number) => 
                       <span className="rounded-full border border-neutral-200 px-2 py-0.5 text-[11px] font-medium">
                         {p ? productLabel(p.product) : "—"}
                       </span>
+                      {o.stripeRef?.startsWith("test_") && (
+                        <span className="ml-1.5 rounded-full bg-terracotta-500/10 px-2 py-0.5 text-[11px] font-semibold text-terracotta-500">
+                          Test
+                        </span>
+                      )}
                     </td>
                     <td className="tabular whitespace-nowrap px-4 py-3 font-semibold">{formatEuro(p?.amountCents ?? o.amountCents)}</td>
                     <td className="tabular whitespace-nowrap px-4 py-3 text-neutral-500">

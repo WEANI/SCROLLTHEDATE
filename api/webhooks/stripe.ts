@@ -108,103 +108,7 @@ async function processEvent(event: Stripe.Event): Promise<void> {
         console.warn(`[stripe webhook] payment_intent.succeeded (${pi.id}) sans commande correspondante`);
         break;
       }
-      if (order.paymentStatus === "paid") break; // déjà traitée — idempotence
-
-      const user = await findUserById(order.userId);
-      // Checkout invité : le compte n'est créé qu'ici, une fois le paiement
-      // réellement encaissé. `setPasswordUrl` est null pour un client déjà
-      // connecté au moment de la commande. Résolu UNE fois pour toute la
-      // commande (pas par projet), pour ne jamais régénérer plusieurs liens
-      // "choisir mon mot de passe" pour la même personne.
-      const setPasswordUrl = user?.email ? await provisionAccountForGuest(user) : null;
-
-      const emailItems: { label: string; amountCents: number; publicUrl?: string }[] = [];
-
-      for (const project of order.projects) {
-        await logAudit(project.id, "system", "order.paid", {
-          orderId: order.id,
-          amountCents: project.amountCents,
-          stripePaymentIntentId: pi.id,
-        });
-        await notifyUser(order.userId, "order.confirmed", {
-          orderId: order.id,
-          projectId: project.id,
-        });
-
-        // Commande "sur un modèle" (cf. contracts/saveTheDateTemplates.ts) :
-        // livraison instantanée ICI, au paiement confirmé — jamais avant
-        // (cf. échange du 12/09/2026, pour ne jamais exposer une page
-        // "prête" pour un paiement abandonné). Un projet "sur mesure"
-        // (`templateSlug` absent) n'entre jamais dans ce bloc, comportement
-        // inchangé. Lu depuis LE PROJET lui-même — un même panier peut
-        // mêler un produit "sur un modèle" et un produit sur-mesure, chacun
-        // avec son propre `templateSlug` (ou aucun).
-        let publicUrl: string | undefined;
-        const templateSlug = project.templateSlug;
-        if (templateSlug && project.status === "DELIVERED") {
-          // Déjà livré lors d'une tentative précédente de ce même événement.
-          publicUrl = `${env.appUrl}/faire-part/${project.slug}`;
-        } else if (templateSlug) {
-          const template = getSaveTheDateTemplate(templateSlug);
-          if (template) {
-            const overrides = parseTemplateOverrides(await getSiteSetting<unknown>("saveTheDateTemplates"));
-            const { palette, heroChapters, heroCustomCards, video } = buildFulfillmentData(template, overrides[template.slug]);
-            await updateProjectPalette(project.id, palette as Record<string, string | boolean>);
-            await updateProjectHeroChapters(project.id, heroChapters);
-            // Blocs supplémentaires généralistes du modèle (cf. doc de
-            // `extraCards`, contracts/saveTheDateTemplates.ts) — réutilise le
-            // même mécanisme que les cartes libres du Studio, vide si le
-            // modèle n'en a aucun de configuré (comportement inchangé).
-            if (heroCustomCards.length > 0) await updateProjectHeroCustomCards(project.id, heroCustomCards);
-            await upsertQuestionnaire(project.id, { "couple.prenoms": pi.metadata?.names ?? "" }, 100);
-            await markQuestionnaireSubmitted(project.id);
-            await addVideoVersion({
-              projectId: project.id,
-              version: 1,
-              url: video.url,
-              posterUrl: video.posterUrl,
-              kind: "frames",
-              frameBaseUrl: video.frameBaseUrl,
-              frameCount: video.frameCount,
-              frameFps: video.frameFps,
-              watermark: false,
-              status: "final",
-            });
-            // Statut en dernier : une fois palette/chapitres/vidéo/questionnaire
-            // posés, pour qu'un visiteur qui rafraîchirait la page pendant ces
-            // quelques requêtes ne tombe jamais sur un "DELIVERED" incomplet.
-            await updateProjectStatus(project.id, "DELIVERED");
-            await logAudit(project.id, "system", "template.delivered", { templateSlug });
-            publicUrl = `${env.appUrl}/faire-part/${project.slug}`;
-          } else {
-            console.warn(`[stripe webhook] templateSlug "${templateSlug}" inconnu (projet ${project.id}) — projet non livré automatiquement`);
-          }
-        }
-
-        emailItems.push({
-          label: `${PRODUCT_LABEL[project.product]}${templateSlug ? " — Sur un modèle" : ""}`,
-          amountCents: project.amountCents,
-          publicUrl,
-        });
-      }
-
-      // UN SEUL email pour toute la commande, listant chaque produit acheté
-      // (cf. échange du 23/09/2026 — "1 seul mail").
-      if (user?.email) {
-        await sendEmail(
-          orderConfirmationEmail({
-            to: user.email,
-            coupleNames: pi.metadata?.names ?? "",
-            orderRef: formatOrderNumber(order.id, order.createdAt),
-            amountCents: order.amountCents,
-            items: emailItems,
-            setPasswordUrl,
-          }),
-        );
-      }
-
-      // En dernier : cf. « Reprise sur erreur » en tête de fichier.
-      await updateOrderPaymentStatus(order.id, "paid");
+      await fulfillPaidOrder(order, { paymentRef: pi.id, names: pi.metadata?.names ?? "" });
       break;
     }
 
@@ -230,4 +134,116 @@ async function processEvent(event: Stripe.Event): Promise<void> {
       // le type d'événement envoyé sur cet endpoint.
       break;
   }
+}
+
+type PayableOrder = NonNullable<Awaited<ReturnType<typeof findOrderByStripeRef>>>;
+
+/**
+ * Tout ce qui suit un paiement confirmé : compte client, livraison des
+ * modèles, email de confirmation, puis commande "paid" en dernier. Appelé par
+ * le webhook Stripe, et par la commande test de l'admin
+ * (orders.createTestOrder) qui suit ainsi exactement le même parcours, sans
+ * passer par Stripe.
+ */
+export async function fulfillPaidOrder(
+  order: PayableOrder,
+  { paymentRef, names }: { paymentRef: string; names: string },
+): Promise<void> {
+  if (order.paymentStatus === "paid") return; // déjà traitée — idempotence
+
+  const user = await findUserById(order.userId);
+  // Checkout invité : le compte n'est créé qu'ici, une fois le paiement
+  // réellement encaissé. `setPasswordUrl` est null pour un client déjà
+  // connecté au moment de la commande. Résolu UNE fois pour toute la
+  // commande (pas par projet), pour ne jamais régénérer plusieurs liens
+  // "choisir mon mot de passe" pour la même personne.
+  const setPasswordUrl = user?.email ? await provisionAccountForGuest(user) : null;
+
+  const emailItems: { label: string; amountCents: number; publicUrl?: string }[] = [];
+
+  for (const project of order.projects) {
+    await logAudit(project.id, "system", "order.paid", {
+      orderId: order.id,
+      amountCents: project.amountCents,
+      stripePaymentIntentId: paymentRef,
+    });
+    await notifyUser(order.userId, "order.confirmed", {
+      orderId: order.id,
+      projectId: project.id,
+    });
+
+    // Commande "sur un modèle" (cf. contracts/saveTheDateTemplates.ts) :
+    // livraison instantanée ICI, au paiement confirmé — jamais avant
+    // (cf. échange du 12/09/2026, pour ne jamais exposer une page
+    // "prête" pour un paiement abandonné). Un projet "sur mesure"
+    // (`templateSlug` absent) n'entre jamais dans ce bloc, comportement
+    // inchangé. Lu depuis LE PROJET lui-même — un même panier peut
+    // mêler un produit "sur un modèle" et un produit sur-mesure, chacun
+    // avec son propre `templateSlug` (ou aucun).
+    let publicUrl: string | undefined;
+    const templateSlug = project.templateSlug;
+    if (templateSlug && project.status === "DELIVERED") {
+      // Déjà livré lors d'une tentative précédente de ce même événement.
+      publicUrl = `${env.appUrl}/faire-part/${project.slug}`;
+    } else if (templateSlug) {
+      const template = getSaveTheDateTemplate(templateSlug);
+      if (template) {
+        const overrides = parseTemplateOverrides(await getSiteSetting<unknown>("saveTheDateTemplates"));
+        const { palette, heroChapters, heroCustomCards, video } = buildFulfillmentData(template, overrides[template.slug]);
+        await updateProjectPalette(project.id, palette as Record<string, string | boolean>);
+        await updateProjectHeroChapters(project.id, heroChapters);
+        // Blocs supplémentaires généralistes du modèle (cf. doc de
+        // `extraCards`, contracts/saveTheDateTemplates.ts) — réutilise le
+        // même mécanisme que les cartes libres du Studio, vide si le
+        // modèle n'en a aucun de configuré (comportement inchangé).
+        if (heroCustomCards.length > 0) await updateProjectHeroCustomCards(project.id, heroCustomCards);
+        await upsertQuestionnaire(project.id, { "couple.prenoms": names }, 100);
+        await markQuestionnaireSubmitted(project.id);
+        await addVideoVersion({
+          projectId: project.id,
+          version: 1,
+          url: video.url,
+          posterUrl: video.posterUrl,
+          kind: "frames",
+          frameBaseUrl: video.frameBaseUrl,
+          frameCount: video.frameCount,
+          frameFps: video.frameFps,
+          watermark: false,
+          status: "final",
+        });
+        // Statut en dernier : une fois palette/chapitres/vidéo/questionnaire
+        // posés, pour qu'un visiteur qui rafraîchirait la page pendant ces
+        // quelques requêtes ne tombe jamais sur un "DELIVERED" incomplet.
+        await updateProjectStatus(project.id, "DELIVERED");
+        await logAudit(project.id, "system", "template.delivered", { templateSlug });
+        publicUrl = `${env.appUrl}/faire-part/${project.slug}`;
+      } else {
+        console.warn(`[stripe webhook] templateSlug "${templateSlug}" inconnu (projet ${project.id}) — projet non livré automatiquement`);
+      }
+    }
+
+    emailItems.push({
+      label: `${PRODUCT_LABEL[project.product]}${templateSlug ? " — Sur un modèle" : ""}`,
+      amountCents: project.amountCents,
+      publicUrl,
+    });
+  }
+
+  // UN SEUL email pour toute la commande, listant chaque produit acheté
+  // (cf. échange du 23/09/2026 — "1 seul mail").
+  if (user?.email) {
+    await sendEmail(
+      orderConfirmationEmail({
+        to: user.email,
+        coupleNames: names,
+        orderRef: formatOrderNumber(order.id, order.createdAt),
+        amountCents: order.amountCents,
+        items: emailItems,
+        setPasswordUrl,
+      }),
+    );
+  }
+
+  // En dernier : cf. « Reprise sur erreur » en tête de fichier.
+  await updateOrderPaymentStatus(order.id, "paid");
 }

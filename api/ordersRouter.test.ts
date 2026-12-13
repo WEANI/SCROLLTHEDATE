@@ -26,6 +26,7 @@ vi.mock("./queries/connection", () => ({
 const db = vi.hoisted(() => ({
   createOrder: vi.fn(async () => 42),
   createProject: vi.fn(async () => 100),
+  findOrderByStripeRef: vi.fn(async (ref: string) => ({ id: 42, stripeRef: ref, paymentStatus: "pending", projects: [] })),
 }));
 vi.mock("./queries/orders", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./queries/orders")>()),
@@ -47,6 +48,8 @@ vi.mock("./lib/stripe", () => ({
   stripe: { paymentIntents: { create: stripe.create } },
 }));
 vi.mock("./lib/supabaseAdmin", () => ({ supabaseAdmin: {} }));
+const fulfillment = vi.hoisted(() => ({ fulfillPaidOrder: vi.fn() }));
+vi.mock("./webhooks/stripe", () => fulfillment);
 
 const { ordersRouter, TEMPLATE_PRICE_CENTS } = await import("./ordersRouter");
 const { createCallerFactory } = await import("./middleware");
@@ -178,5 +181,49 @@ describe("orders.createCheckout — refus", () => {
     await expect(c.createCheckout({ ...guest, items: [{ product: "FAIRE_PART" }] })).rejects.toMatchObject({
       code: "TOO_MANY_REQUESTS",
     });
+  });
+});
+
+describe("orders.createTestOrder — commande test de l'admin", () => {
+  const admin = { id: 1, email: "admin@exemple.fr", role: "admin" };
+
+  it("suit le parcours complet sans Stripe, à 0 €", async () => {
+    const res = await caller(admin).createTestOrder({
+      ...guest,
+      items: [{ product: "SAVE_THE_DATE", templateSlug: "red-door" }, { product: "FAIRE_PART" }],
+    });
+
+    expect(res.orderId).toBe(42);
+    expect(stripe.create).not.toHaveBeenCalled();
+    expect(db.createOrder).toHaveBeenCalledWith(
+      expect.objectContaining({ amountCents: 0, stripeRef: expect.stringMatching(/^test_/) }),
+    );
+    expect(db.createProject).toHaveBeenCalledTimes(2);
+    for (const [project] of db.createProject.mock.calls as unknown as [{ amountCents: number }][]) {
+      expect(project.amountCents).toBe(0);
+    }
+    expect(fulfillment.fulfillPaidOrder).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 42 }),
+      expect.objectContaining({ paymentRef: expect.stringMatching(/^test_/), names: "Anna & Théo" }),
+    );
+  });
+
+  it("est réservée à l'admin", async () => {
+    await expect(
+      caller({ id: 7, email: "anna@exemple.fr", role: "user" }).createTestOrder({ ...guest, items: [{ product: "FAIRE_PART" }] }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(caller().createTestOrder({ ...guest, items: [{ product: "FAIRE_PART" }] })).rejects.toMatchObject({
+      code: "UNAUTHORIZED",
+    });
+    expect(db.createOrder).not.toHaveBeenCalled();
+  });
+
+  it("refuse l'email d'un compte existant, comme une vraie commande", async () => {
+    users.findUserByEmail.mockResolvedValue({ id: 3, email: guest.email, role: "user", authUserId: "auth-3" });
+
+    await expect(caller(admin).createTestOrder({ ...guest, items: [{ product: "FAIRE_PART" }] })).rejects.toMatchObject({
+      code: "CONFLICT",
+    });
+    expect(fulfillment.fulfillPaidOrder).not.toHaveBeenCalled();
   });
 });

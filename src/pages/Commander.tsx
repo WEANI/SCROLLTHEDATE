@@ -92,10 +92,12 @@ const PHONE_RE = /^[+0-9 ().-]{8,}$/
 export default function Commander() {
   const { t } = useLanguage()
   const [searchParams] = useSearchParams()
-  // Plus de useNavigate ici : la redirection vers /login au moment de payer a
-  // disparu avec le checkout invité. StripePaymentForm garde le sien pour
-  // aller vers /merci une fois le paiement confirmé.
-  const { isAuthenticated, isLoading: authLoading } = useAuth()
+  // La redirection vers /login au moment de payer a disparu avec le checkout
+  // invité. `navigate` ne sert plus qu'à la commande test de l'admin ;
+  // StripePaymentForm garde le sien pour aller vers /merci après paiement.
+  const { user, isAuthenticated, isLoading: authLoading } = useAuth()
+  const navigate = useNavigate()
+  const isAdmin = user?.role === 'admin'
   const { products, options } = usePricing()
   const cart = useCart()
 
@@ -168,6 +170,7 @@ export default function Commander() {
   const totalCents = cart.items.reduce((sum, line) => sum + lineAmountCents(line, products, options), 0)
 
   const checkout = trpc.orders.createCheckout.useMutation()
+  const testOrder = trpc.orders.createTestOrder.useMutation()
 
   // Le montant peut changer après coup (lignes/options modifiées) — si un
   // PaymentIntent existe déjà pour un montant désormais périmé, on
@@ -266,6 +269,47 @@ export default function Commander() {
       } else {
         setPayError(err instanceof Error ? err.message : 'Une erreur est survenue.')
       }
+    } finally {
+      setPreparing(false)
+    }
+  }
+
+  // Commande test (admin connecté uniquement) : même parcours qu'une vraie
+  // commande — compte client à l'email saisi, livraison, email, page Merci —
+  // sans paiement, cf. orders.createTestOrder.
+  async function handleTestOrder() {
+    if (preparing || cart.items.length === 0) return
+    const errs = validate()
+    setErrors(errs)
+    if (Object.keys(errs).length > 0) {
+      setBump((b) => b + 1)
+      return
+    }
+    setPreparing(true)
+    setPayError(null)
+    setAccountExists(false)
+    try {
+      const result = await testOrder.mutateAsync({
+        items: cart.items.map((line) => ({
+          product: line.product,
+          optionIds: line.templateSlug ? [] : line.optionIds,
+          templateSlug: line.templateSlug,
+        })),
+        names: `${prenom1.trim()} & ${prenom2.trim()}`,
+        weddingDate: weddingDate ? new Date(`${weddingDate}T12:00:00`) : undefined,
+        venue: venue.trim() || undefined,
+        email: email.trim(),
+      })
+      window.sessionStorage.removeItem(DRAFT_KEY)
+      cart.clear()
+      navigate(`/merci?order=${formatOrderNumber(result.orderId)}`)
+    } catch (err) {
+      const errData = (err as { data?: { code?: string } })?.data
+      setPayError(
+        errData?.code === 'CONFLICT'
+          ? 'Un compte existe déjà avec cet email : pour une commande test, utilisez une adresse jamais utilisée sur le site (ex. votre adresse avec +test1 avant le @).'
+          : err instanceof Error ? err.message : 'Une erreur est survenue.',
+      )
     } finally {
       setPreparing(false)
     }
@@ -670,6 +714,16 @@ export default function Commander() {
                       <>{t('commander.continueToPayment')} {formatEuros(totalCents)}</>
                     )}
                   </motion.button>
+                  {isAdmin && (
+                    <button
+                      type="button"
+                      onClick={handleTestOrder}
+                      disabled={preparing || cart.items.length === 0}
+                      className="mt-3 flex h-12 w-full items-center justify-center rounded-xl border border-dashed border-terracotta-500/60 text-[14px] font-semibold text-terracotta-500 transition-colors hover:bg-terracotta-500/5 disabled:opacity-60"
+                    >
+                      Commande test (sans paiement) — visible par l'admin uniquement
+                    </button>
+                  )}
                 </>
               ) : stripePromise ? (
                 <Elements stripe={stripePromise} options={elementsOptions}>
